@@ -37,10 +37,16 @@ async function api(url) {
   if (!r.ok) throw new Error(d.error || (r.status === 429 ? 'Too many requests. Wait a minute and try again.' : 'Something went wrong (error ' + r.status + ').'));
   return d;
 }
-const titleOf = p => { const t = (p.tags || '').split(',')[0].trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : 'Picture'; };
-const kindOf = p => /illustration/i.test(p.type) ? 'Illustration' : /vector/i.test(p.type) ? 'Vector graphic' : 'Photograph';
-const creditLine = p => 'Image by ' + p.user + ' from Pixabay (' + p.page + ')';
-const apaLine = p => p.user + '. (n.d.). ' + titleOf(p) + ' [' + kindOf(p) + ']. Pixabay. ' + p.page;
+const isOV = p => p && p.src === 'openverse';
+const PID = /^(\d{1,12}|ov_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const titleOf = p => { if (p.title) return p.title; const t = (p.tags || '').split(',')[0].trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : 'Picture'; };
+const kindOf = p => /illustration|digitized/i.test(p.type) ? 'Illustration' : /vector/i.test(p.type) ? 'Vector graphic' : 'Photograph';
+const srcName = p => isOV(p) ? (p.source || 'Openverse') : 'Pixabay';
+const creditLine = p => isOV(p)
+  ? '"' + titleOf(p) + '" by ' + p.user + (p.lic_name ? ' is licensed under ' + p.lic_name + (p.license_url ? ' (' + p.license_url + ')' : '') : '') + '. Source: ' + p.page + ' via Openverse'
+  : 'Image by ' + p.user + ' from Pixabay (' + p.page + ')';
+const apaLine = p => p.user + '. (n.d.). ' + titleOf(p) + ' [' + kindOf(p) + ']. ' + srcName(p) + '. ' + p.page;
+const noEdits = p => isOV(p) && /nd/.test(p.license || '');
 
 // ── collections (kept in this browser only) ──
 const store = {
@@ -69,6 +75,11 @@ window.addEventListener('hashchange', route);
 
 // ── shared pieces ──
 const CHIPS = [['nature', 'Nature'], ['science', 'Science'], ['education', 'School'], ['people', 'People'], ['computer', 'Technology'], ['food', 'Food']];
+function srcSwitch(cur, q) {
+  const link = v => { const p = new URLSearchParams(q || ''); p.set('src', v); ['colors', 'minw', 'category', 'lic'].forEach(k => p.delete(k)); return '#/search?' + p; };
+  return '<div class="seg" id="srcs" role="group" aria-label="Where to search"><a class="segb' + (cur !== 'openverse' ? ' on' : '') + '" href="' + link('pixabay') + '">Pixabay</a>'
+    + '<a class="segb' + (cur === 'openverse' ? ' on' : '') + '" href="' + link('openverse') + '">Creative Commons</a></div>';
+}
 function searchForm(q) {
   return '<form class="searchbar" id="sf" role="search"><input type="search" name="q" value="' + esc(q || '') + '" placeholder="Search free images..." maxlength="100" aria-label="Search pictures" autocomplete="off">'
     + '<button class="btn primary" type="submit" aria-label="Search">' + ic('search') + '</button></form>';
@@ -108,20 +119,22 @@ async function home(parts, q, id) {
 const OPTS = {
   type: ['Photos|photo', 'Illustrations|illustration', 'Vectors|vector', 'All types|all'],
   orientation: ['Any shape|all', 'Wide|horizontal', 'Tall|vertical'],
+  lic: ['Any license|', 'Can be edited|modification', 'Can be used commercially|commercial'],
   colors: ['Any colour|', 'Black & white|grayscale', 'Red|red', 'Orange|orange', 'Yellow|yellow', 'Green|green', 'Turquoise|turquoise', 'Blue|blue', 'Lilac|lilac', 'Pink|pink', 'White|white', 'Gray|gray', 'Black|black', 'Brown|brown', 'Transparent|transparent'],
   minw: ['Any size|0', 'Large (1280px+)|1280', 'Very large (1920px+)|1920']
 };
-const DEFAULTS = { type: 'photo', orientation: 'all', colors: '', minw: '0' };
+const DEFAULTS = { type: 'photo', orientation: 'all', colors: '', minw: '0', lic: '' };
 async function search(parts, q, id) {
-  const text = q.get('q') || '', cat = q.get('category') || '';
+  const text = q.get('q') || '', ov = q.get('src') === 'openverse', cat = ov ? '' : (q.get('category') || '');
   const catName = (CHIPS.find(c => c[0] === cat) || [])[1];
   const sel = k => '<select data-f="' + k + '" aria-label="' + k + '" class="' + ((q.get(k) || DEFAULTS[k]) !== DEFAULTS[k] ? 'on' : '') + '">'
     + OPTS[k].map(o => { const [l, v] = o.split('|'); return '<option value="' + v + '"' + ((q.get(k) || DEFAULTS[k]) === v ? ' selected' : '') + '>' + l + '</option>'; }).join('') + '</select>';
-  app.innerHTML = searchForm(text) + '<div class="filters">' + sel('orientation') + sel('colors') + sel('minw') + sel('type') + '</div>'
-    + '<div class="chips" style="justify-content:flex-start">' + CHIPS.map(c => '<a class="chip' + (c[0] === cat ? ' on' : '') + '" href="#/search?category=' + (c[0] === cat ? '' : c[0]) + '">' + c[1] + '</a>').join('') + '</div>'
-    + '<div class="row"><h2 id="sh">' + esc(text ? 'Results for "' + text + '"' : (catName || 'Popular pictures')) + '</h2><span class="muted" id="cnt"></span></div>'
+  app.innerHTML = srcSwitch(ov ? 'openverse' : 'pixabay', q) + searchForm(text) + '<div class="filters">' + (ov ? sel('orientation') + sel('lic') + sel('type') : sel('orientation') + sel('colors') + sel('minw') + sel('type')) + '</div>'
+    + (ov ? '<p class="muted" style="font-size:.85rem;margin:4px 0 8px">Creative Commons pictures from museums, Flickr, Wikimedia and more. Each one has its own license: check it on the picture page.</p>'
+      : '<div class="chips" style="justify-content:flex-start">' + CHIPS.map(c => '<a class="chip' + (c[0] === cat ? ' on' : '') + '" href="#/search?category=' + (c[0] === cat ? '' : c[0]) + '">' + c[1] + '</a>').join('') + '</div>')
+    + '<div class="row"><h2 id="sh">' + esc(text ? 'Results for "' + text + '"' : (ov ? 'Creative Commons pictures' : (catName || 'Popular pictures'))) + '</h2><span class="muted" id="cnt"></span></div>'
     + '<div id="res" class="grid"></div><div id="msg"></div><div class="more" id="more"></div>';
-  const keep = new URLSearchParams(); ['category', 'type', 'orientation', 'colors', 'minw'].forEach(k => { if (q.get(k)) keep.set(k, q.get(k)); });
+  const keep = new URLSearchParams(); ['src', 'category', 'type', 'orientation', 'colors', 'minw', 'lic'].forEach(k => { if (q.get(k)) keep.set(k, q.get(k)); });
   wireSearch(keep);
   document.querySelectorAll('[data-f]').forEach(s => s.addEventListener('change', () => {
     const p = new URLSearchParams(q); p.set(s.dataset.f, s.value);
@@ -137,7 +150,9 @@ async function search(parts, q, id) {
       const d = await api('/api/search?' + p);
       if (id !== renderId) return;
       page = d.page; $('#msg').innerHTML = '';
-      if (!d.hits.length && page === 1) {
+      if (d.need_query) {
+        $('#msg').innerHTML = '<div class="state"><div class="big">&#128269;</div><h2>Type a word to search</h2><p>For example: volcano, map, cell, market.</p></div>'; $('#cnt').textContent = '';
+      } else if (!d.hits.length && page === 1) {
         $('#msg').innerHTML = '<div class="state"><div class="big">&#128269;</div><h2>No pictures found</h2><p>Try a different word, or remove a filter.</p></div>'; $('#cnt').textContent = '';
       } else {
         $('#res').insertAdjacentHTML('beforeend', d.hits.map(cardHtml).join(''));
@@ -156,8 +171,8 @@ async function search(parts, q, id) {
 
 // ── picture page ──
 async function viewImage(parts, q, id) {
-  const pid = parseInt(parts[1], 10);
-  if (!pid) throw new Error('That picture link is not valid.');
+  const pid = parts[1];
+  if (!PID.test(pid || '')) throw new Error('That picture link is not valid.');
   app.innerHTML = '<p class="loading">Loading...</p>';
   const p = await api('/api/image/' + pid);
   if (id !== renderId) return;
@@ -165,16 +180,22 @@ async function viewImage(parts, q, id) {
   const tags = (p.tags || '').split(',').map(t => t.trim()).filter(Boolean);
   app.innerHTML = '<p><a href="javascript:history.back()">&larr; Back</a></p><div class="detail"><div class="photo"><img src="/img/' + p.id + '/small" alt="' + esc(p.tags) + '"></div>'
     + '<div class="stack"><h1>' + esc(titleOf(p)) + '</h1>'
-    + '<div class="by">Photo by <a href="' + esc(p.page) + '" target="_blank" rel="noopener">' + esc(p.user) + '</a> on Pixabay</div>'
-    + '<div class="lic">' + ic('info') + '<span>Free to use under the <a href="https://pixabay.com/service/terms/" target="_blank" rel="noopener">Pixabay Content License</a>. Giving credit is not required, but it is good practice for school work. Do not sell the picture unchanged.</span></div>'
-    + '<div><b>Size</b><div class="seg" id="seg"><button data-s="small" class="on">Small (640px wide)</button><button data-s="large">Large (up to 1280px)</button></div>'
-    + '<small class="muted">Original: ' + esc(p.ow) + ' x ' + esc(p.oh) + ' px. The full original needs Pixabay\'s own site.</small></div>'
+    + (isOV(p)
+      ? '<div class="by">By ' + (p.creator_url ? '<a href="' + esc(p.creator_url) + '" target="_blank" rel="noopener">' + esc(p.user) + '</a>' : esc(p.user)) + ' &middot; ' + (p.page ? '<a href="' + esc(p.page) + '" target="_blank" rel="noopener">original page (' + esc(srcName(p)) + ')</a>' : esc(srcName(p))) + '</div>'
+        + '<div class="lic">' + ic('info') + '<span>License: ' + (p.license_url ? '<a href="' + esc(p.license_url) + '" target="_blank" rel="noopener">' + esc(p.lic_name) + '</a>' : esc(p.lic_name)) + '. '
+        + (/^cc0|^pdm/.test(p.license) ? 'No credit is required, but it is good practice. ' : '<b>You must give credit.</b> Use "Copy credit". ')
+        + (/nc/.test(p.license) ? 'Not for commercial use. ' : '') + (/nd/.test(p.license) ? 'No changes allowed, so editing is turned off. ' : '') + (/sa/.test(p.license) ? 'If you change it, share your version under the same license. ' : '')
+        + '<a href="https://creativecommons.org/share-your-work/cclicenses/" target="_blank" rel="noopener">What do these mean?</a></span></div>'
+      : '<div class="by">Photo by <a href="' + esc(p.page) + '" target="_blank" rel="noopener">' + esc(p.user) + '</a> on Pixabay</div>'
+        + '<div class="lic">' + ic('info') + '<span>Free to use under the <a href="https://pixabay.com/service/terms/" target="_blank" rel="noopener">Pixabay Content License</a>. Giving credit is not required, but it is good practice for school work. Do not sell the picture unchanged.</span></div>')
+    + '<div><b>Size</b><div class="seg" id="seg"><button data-s="small" class="on">' + (isOV(p) ? 'Standard' : 'Small (640px wide)') + '</button><button data-s="large">' + (isOV(p) ? 'Large (if available)' : 'Large (up to 1280px)') + '</button></div>'
+    + '<small class="muted">Original: ' + esc(p.ow) + ' x ' + esc(p.oh) + ' px. ' + (isOV(p) ? 'The full original is on the original page.' : 'The full original needs Pixabay\'s own site.') + '</small></div>'
     + '<a class="btn primary block" id="dl" href="/img/' + p.id + '/small?dl=1">' + ic('download') + ' Download</a>'
     + '<button class="btn block" id="cc">' + ic('copy') + ' Copy credit</button>'
     + '<div class="credit" id="cr">' + esc(creditLine(p)) + '</div>'
     + '<button class="btn block" id="apa">' + ic('copy') + ' Copy APA-style reference</button>'
     + '<button class="btn block" id="sv">' + ic('heart') + ' Save to collection</button>'
-    + '<a class="btn block" href="#/edit/' + p.id + '">' + ic('edit') + ' Edit this picture</a>'
+    + (noEdits(p) ? '' : '<a class="btn block" href="#/edit/' + p.id + '">' + ic('edit') + ' Edit this picture</a>')
     + (tags.length ? '<div class="tags">' + tags.map(t => '<span>' + esc(t) + '</span>').join('') + '</div>' : '') + '</div></div>';
   $('#seg').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; size = b.dataset.s;
@@ -255,10 +276,11 @@ async function viewCollection(parts) {
 
 // ── editor (everything happens in the browser; nothing is uploaded) ──
 async function viewEdit(parts, q, id) {
-  const pid = parseInt(parts[1], 10);
-  if (!pid) throw new Error('That picture link is not valid.');
+  const pid = parts[1];
+  if (!PID.test(pid || '')) throw new Error('That picture link is not valid.');
   app.innerHTML = '<p class="loading">Loading the picture...</p>';
   const p = await api('/api/image/' + pid);
+  if (noEdits(p)) throw new Error('This picture has a "no changes" license (ND), so it cannot be edited here. You can still download and credit it.');
   const img = new Image();
   await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('The picture could not be loaded for editing. Try again in a moment.')); img.src = '/img/' + pid + '/large'; });
   if (id !== renderId) return;
@@ -308,7 +330,7 @@ async function viewEdit(parts, q, id) {
     else if (S.tool === 'filter') pn.innerHTML = '<div class="chips">' + FILTERS.map(f => { const [v, l] = f.split('|'); return '<button class="chip' + (S.filter === v ? ' on' : '') + '" data-f="' + v + '">' + l + '</button>'; }).join('') + '</div>';
     else if (S.tool === 'size') pn.innerHTML = '<label>Width in pixels<input type="number" id="ww" min="50" max="3000" value="' + cv.width + '"></label><small class="muted">The original is ' + iw + ' x ' + ih + ' px. Making it bigger than that makes it look blurry.</small>'
       + '<label>File type<select id="ff"><option value="png"' + (S.fmt === 'png' ? ' selected' : '') + '>PNG (best quality)</option><option value="jpeg"' + (S.fmt === 'jpeg' ? ' selected' : '') + '>JPG (smaller file)</option></select></label>';
-    else pn.innerHTML = '<button class="btn primary block" id="go">' + ic('download') + ' Download edited picture</button><button class="btn block" id="cc2">' + ic('copy') + ' Copy credit</button><p class="muted" style="font-size:.85rem">Please credit the photographer when you use the picture: ' + esc(creditLine(p)) + '</p>';
+    else pn.innerHTML = '<button class="btn primary block" id="go">' + ic('download') + ' Download edited picture</button><button class="btn block" id="cc2">' + ic('copy') + ' Copy credit</button><p class="muted" style="font-size:.85rem">Please credit the creator when you use the picture: ' + esc(creditLine(p)) + '</p>';
     pn.querySelectorAll('[data-k]').forEach(r => r.addEventListener('input', () => { S[r.dataset.k] = parseFloat(r.value); render(); }));
     pn.querySelectorAll('[data-r]').forEach(b => b.addEventListener('click', () => { S.ratio = parseFloat(b.dataset.r); S.width = 0; render(); panel(); }));
     pn.querySelectorAll('[data-f]').forEach(b => b.addEventListener('click', () => { S.filter = b.dataset.f; render(); panel(); }));
@@ -319,7 +341,7 @@ async function viewEdit(parts, q, id) {
     const go = $('#go'); if (go) go.addEventListener('click', () => {
       cv.toBlob(b => {
         if (!b) return toast('Could not make the file. Try a smaller width.');
-        const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'picfinder-' + pid + '-edit.' + (S.fmt === 'jpeg' ? 'jpg' : 'png');
+        const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'picfinder-' + String(pid).slice(-8) + '-edit.' + (S.fmt === 'jpeg' ? 'jpg' : 'png');
         document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       }, 'image/' + S.fmt, .92);
     });
@@ -333,11 +355,11 @@ async function viewEdit(parts, q, id) {
 async function about() {
   app.innerHTML = '<div class="about"><h1>About ' + esc(SITE) + '</h1>'
     + '<p>' + esc(SITE) + ' helps students find free pictures for reports, posters and presentations, and shows how to credit them.</p>'
-    + '<h2>Where the pictures come from</h2><p>All pictures come from <a href="https://pixabay.com" target="_blank" rel="noopener">Pixabay</a> through its free API. Each picture page shows the photographer and a link back to the original.</p>'
-    + '<h2>Using the pictures</h2><ul><li>Pixabay pictures are free to use under the <a href="https://pixabay.com/service/terms/" target="_blank" rel="noopener">Pixabay Content License</a>.</li><li>Credit is not required, but it is good practice. Use "Copy credit" or the APA-style reference.</li><li>Do not sell a picture unchanged, and do not suggest that the photographer supports you.</li><li>Be careful with pictures that show recognisable people or brand logos. The license does not cover everything about them.</li></ul>'
+    + '<h2>Where the pictures come from</h2><p>The <b>Pixabay</b> tab uses <a href="https://pixabay.com" target="_blank" rel="noopener">Pixabay</a> through its free API. The <b>Creative Commons</b> tab uses <a href="https://openverse.org" target="_blank" rel="noopener">Openverse</a>, a free search of openly licensed pictures run by WordPress. Each picture page shows the creator and a link back to the original.</p>'
+    + '<h2>Using the pictures</h2><ul><li>Pixabay pictures are free to use under the <a href="https://pixabay.com/service/terms/" target="_blank" rel="noopener">Pixabay Content License</a>.</li><li>Credit is not required, but it is good practice. Use "Copy credit" or the APA-style reference.</li><li>Creative Commons pictures each have their own license. Most need credit, some forbid changes (ND) or commercial use (NC). The picture page tells you.</li><li>Do not sell a picture unchanged, and do not suggest that the photographer supports you.</li><li>Be careful with pictures that show recognisable people or brand logos. The license does not cover everything about them.</li></ul>'
     + '<h2>Your privacy</h2><p>There are no accounts and no tracking. Your collections stay in your own browser. Editing happens on your device and the edited picture is never uploaded.</p>'
-    + '<h2>Safe search</h2><p>Pixabay\'s SafeSearch is always on.</p>'
-    + '<p class="muted">This is a school project. It is not run by Pixabay and is not endorsed by Pixabay. This page is a general guide and not legal advice.</p></div>';
+    + '<h2>Safe search</h2><p>Pixabay\'s SafeSearch is always on, and Openverse\'s mature-content filter is on. No filter is perfect, so tell a teacher if something wrong shows up.</p>'
+    + '<p class="muted">This is a school project. It is not run by or endorsed by Pixabay or Openverse. This page is a general guide and not legal advice.</p></div>';
 }
 
 route();

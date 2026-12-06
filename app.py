@@ -7,7 +7,11 @@ How it follows Pixabay's rules (https://pixabay.com/api/docs/):
     (the picture page, collections, the editor, downloads) is served from THIS server: it downloads the picture once
     and keeps a copy for 24 hours, so the site never permanently links to Pixabay's files.
   * Every page says where the pictures come from, and every picture shows the photographer's name and a link back.
-  * SafeSearch is always on. There are no accounts, no cookies and no tracking."""
+  * SafeSearch is always on. There are no accounts, no cookies and no tracking.
+
+A second source, Openverse (https://api.openverse.org), gives Creative Commons pictures with their license. It works
+without a key (slow: about 1 request a second). If OPENVERSE_CLIENT_ID and OPENVERSE_CLIENT_SECRET are set, the site
+uses them for faster, higher limits. Openverse pictures are also served from this server (never hotlinked)."""
 import os
 import re
 import tempfile
@@ -22,8 +26,12 @@ from flask import Flask, Response, jsonify, render_template, request
 app = Flask(__name__)
 app.config["JSON_SORT_KEYS"] = False
 SITE_NAME = os.environ.get("SITE_NAME", "PicFinder")
-APP_VERSION = "1"
+APP_VERSION = "2"
 API = "https://pixabay.com/api/"
+OV_API = "https://api.openverse.org/v1/"
+OV_PER_PAGE = 20                    # Openverse allows at most 20 per page without a key
+PB_ID = re.compile(r"^\d{1,12}$")
+OV_ID = re.compile(r"^ov_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 CACHE_TTL = 24 * 3600               # Pixabay asks for 24-hour caching
 PER_PAGE = 24
 MAX_API_PER_MIN = 90                # Pixabay's default limit is 100 per 60 seconds
@@ -38,12 +46,18 @@ CATEGORIES = {"backgrounds", "fashion", "nature", "science", "education", "feeli
 COLORS = {"grayscale", "transparent", "red", "orange", "yellow", "green", "turquoise", "blue", "lilac", "pink",
           "white", "gray", "black", "brown"}
 MIN_WIDTHS = {0, 1280, 1920}
+SOURCES = {"pixabay", "openverse"}
+OV_LICENSE_TYPES = {"", "modification", "commercial"}
 SIZES = {"prev": "previewURL", "small": "webformatURL", "large": "largeImageURL"}
 
 _lock = threading.Lock()
 _search_cache = {}                  # key -> (time, payload)
 _info = {}                          # picture id -> (time, hit)
 _api_calls = deque()                # times of our calls to Pixabay
+_ov_calls = deque()                 # times of our calls to Openverse
+_ov_token = {"value": "", "exp": 0}
+_ov_gate = threading.Lock()
+_ov_state = {"last": 0.0, "waiting": 0}
 _ip_hits = {}                       # ip -> deque of times
 
 
@@ -76,15 +90,45 @@ def _too_fast(limit, window=60):
     return False
 
 
+def _http(u):
+    """Only web links are allowed through to the browser (blocks javascript: and other schemes)."""
+    u = u if isinstance(u, str) else ""
+    return u if re.match(r"^https?://", u, re.I) else ""
+
+
+def _lic_name(h):
+    lic = str(h.get("license") or "").upper()
+    ver = str(h.get("license_version") or "")
+    if lic == "CC0": return "CC0 1.0"
+    if lic == "PDM": return "Public Domain Mark 1.0"
+    return ("CC " + lic + (" " + ver if ver else "")).strip() if lic else "Creative Commons"
+
+
+def _norm_ov(h):
+    tags = ", ".join(str(t.get("name", "")) for t in (h.get("tags") or [])[:10] if isinstance(t, dict) and t.get("name"))
+    title = re.sub(r"\s+", " ", str(h.get("title") or "")).strip()[:150]
+    return {"id": "ov_" + str(h.get("id")), "src": "openverse", "title": title, "tags": tags or title, "user": str(h.get("creator") or "Unknown creator")[:100],
+            "creator_url": _http(h.get("creator_url")), "page": _http(h.get("foreign_landing_url")),
+            "thumb": "/img/ov_%s/prev" % h.get("id"), "tw": h.get("width"), "th": h.get("height"), "ow": h.get("width"), "oh": h.get("height"),
+            "type": str(h.get("category") or ""), "license": str(h.get("license") or "").lower(), "lic_name": _lic_name(h),
+            "license_url": _http(h.get("license_url")), "source": str(h.get("source") or h.get("provider") or "")[:60]}
+
+
 def _norm(h):
-    return {"id": h.get("id"), "tags": h.get("tags", ""), "user": h.get("user", ""), "page": h.get("pageURL", ""),
+    if h.get("_src") == "openverse":
+        return _norm_ov(h)
+    return {"id": h.get("id"), "src": "pixabay", "tags": h.get("tags", ""), "user": h.get("user", ""), "page": h.get("pageURL", ""),
             "thumb": h.get("webformatURL", ""), "tw": h.get("webformatWidth"), "th": h.get("webformatHeight"),
             "ow": h.get("imageWidth"), "oh": h.get("imageHeight"), "type": h.get("type", "")}
 
 
+def _key_of(h):
+    return ("ov_" + str(h["id"])) if h.get("_src") == "openverse" else str(int(h["id"]))
+
+
 def _remember(h):
     with _lock:
-        _info[int(h["id"])] = (time.time(), h)
+        _info[_key_of(h)] = (time.time(), h)
         if len(_info) > 4000:
             for k in sorted(_info, key=lambda x: _info[x][0])[:1000]:
                 _info.pop(k, None)
@@ -118,11 +162,86 @@ def api_call(params):
         raise ApiError("Pixabay sent an answer we could not read. Try again in a moment.", 502)
 
 
+def _ov_creds():
+    return os.environ.get("OPENVERSE_CLIENT_ID", "").strip(), os.environ.get("OPENVERSE_CLIENT_SECRET", "").strip()
+
+
+def _ov_headers():
+    cid, sec = _ov_creds()
+    if not (cid and sec):
+        return {}
+    now = time.time()
+    with _lock:
+        if _ov_token["value"] and now < _ov_token["exp"]:
+            return {"Authorization": "Bearer " + _ov_token["value"]}
+    try:
+        r = requests.post(OV_API + "auth_tokens/token/", data={"grant_type": "client_credentials", "client_id": cid, "client_secret": sec}, timeout=10)
+        tok = r.json().get("access_token") if r.ok else ""
+        if tok:
+            with _lock:
+                _ov_token["value"], _ov_token["exp"] = tok, now + max(60, int(r.json().get("expires_in", 3600)) - 300)
+            return {"Authorization": "Bearer " + tok}
+    except (requests.RequestException, ValueError):
+        pass
+    return {}                       # fall back to no key rather than failing
+
+
+def ov_get(path, params=None):
+    """One call to Openverse. Raises ApiError with a message that is safe to show to visitors."""
+    headers = _ov_headers()
+    anonymous = not headers
+    now = time.time()
+    with _lock:
+        while _ov_calls and now - _ov_calls[0] > 60:
+            _ov_calls.popleft()
+        if len(_ov_calls) >= (55 if anonymous else 120):
+            raise ApiError("The site is very busy right now. Wait a few seconds and try again.", 429)
+        _ov_calls.append(now)
+        if anonymous:
+            if _ov_state["waiting"] >= 6:
+                raise ApiError("The site is very busy right now. Wait a few seconds and try again.", 429)
+            _ov_state["waiting"] += 1
+    if anonymous:                   # Openverse allows about 1 request a second without a key
+        try:
+            with _ov_gate:
+                wait = _ov_state["last"] + 1.1 - time.time()
+                if wait > 0:
+                    time.sleep(wait)
+                _ov_state["last"] = time.time()
+        finally:
+            with _lock:
+                _ov_state["waiting"] -= 1
+    try:
+        r = requests.get(OV_API + path, params=params, headers=headers, timeout=12)
+    except requests.Timeout:
+        raise ApiError("Openverse took too long to answer. Try again in a moment.", 504)
+    except requests.RequestException:
+        raise ApiError("Could not reach Openverse. Try again in a moment.", 502)
+    if r.status_code == 429:
+        raise ApiError("Openverse is busy and asked us to slow down. Wait a minute and try again.", 429)
+    if r.status_code == 404:
+        raise ApiError("That picture is no longer available.", 404)
+    if not r.ok:
+        raise ApiError("Openverse had a problem (error %d). Try again in a moment." % r.status_code, 502)
+    return r
+
+
 def get_info(pid):
+    pid = str(pid)
     with _lock:
         hit = _info.get(pid)
     if hit and time.time() - hit[0] < CACHE_TTL:
         return hit[1]
+    if pid.startswith("ov_"):
+        try:
+            h = ov_get("images/%s/" % pid[3:]).json()
+        except ValueError:
+            raise ApiError("Openverse sent an answer we could not read. Try again in a moment.", 502)
+        if not isinstance(h, dict) or not h.get("id"):
+            raise ApiError("That picture is no longer available.", 404)
+        h["_src"] = "openverse"
+        _remember(h)
+        return h
     data = api_call({"id": pid})
     hits = data.get("hits") or []
     if not hits:
@@ -144,7 +263,7 @@ def index():
 
 @app.route("/health")
 def health():
-    return jsonify({"ok": True, "search_ready": bool(_key())})
+    return jsonify({"ok": True, "search_ready": bool(_key()), "openverse_key": all(_ov_creds())})
 
 
 # ───────────────────────── search ─────────────────────────
@@ -160,6 +279,8 @@ def search():
         page = 1
     typ = a.get("type", "photo")
     typ = typ if typ in TYPES else "photo"
+    if a.get("src") == "openverse":
+        return _search_openverse(a, q, page, typ)
     ori = a.get("orientation", "all")
     ori = ori if ori in ORIENTATIONS else "all"
     cat = a.get("category", "")
@@ -201,8 +322,55 @@ def search():
     return jsonify(payload)
 
 
-@app.route("/api/image/<int:pid>")
+def _search_openverse(a, q, page, typ):
+    if not q:
+        return jsonify({"total": 0, "page": 1, "hits": [], "has_more": False, "need_query": True})
+    ori = a.get("orientation", "all")
+    lic = a.get("lic", "")
+    lic = lic if lic in OV_LICENSE_TYPES else ""
+    params = {"q": q, "page": page, "page_size": OV_PER_PAGE, "mature": "false"}
+    if typ == "photo": params["category"] = "photograph"
+    elif typ in ("illustration", "vector"): params["category"] = "illustration"
+    if ori == "horizontal": params["aspect_ratio"] = "wide"
+    elif ori == "vertical": params["aspect_ratio"] = "tall"
+    if lic: params["license_type"] = lic
+    ck = ("ov",) + tuple(sorted(params.items()))
+    now = time.time()
+    with _lock:
+        hit = _search_cache.get(ck)
+    if hit and now - hit[0] < CACHE_TTL:
+        return jsonify(hit[1])
+    try:
+        r = ov_get("images/", params)
+        data = r.json()
+    except ApiError as e:
+        return jsonify({"error": e.message}), e.status
+    except ValueError:
+        return jsonify({"error": "Openverse sent an answer we could not read. Try again in a moment."}), 502
+    hits = [h for h in (data.get("results") or []) if isinstance(h, dict) and h.get("id")]
+    for h in hits:
+        h["_src"] = "openverse"
+        _remember(h)
+    total = int(data.get("result_count") or 0)
+    pages = int(data.get("page_count") or 0)
+    payload = {"total": total, "page": page, "hits": [_norm_ov(h) for h in hits],
+               "has_more": bool(hits) and page < min(20, pages or (total + OV_PER_PAGE - 1) // OV_PER_PAGE)}
+    with _lock:
+        _search_cache[ck] = (now, payload)
+        if len(_search_cache) > 500:
+            for k in sorted(_search_cache, key=lambda x: _search_cache[x][0])[:150]:
+                _search_cache.pop(k, None)
+    return jsonify(payload)
+
+
+def _valid_pid(pid):
+    return bool(PB_ID.match(pid) or OV_ID.match(pid))
+
+
+@app.route("/api/image/<pid>")
 def image_info(pid):
+    if not _valid_pid(pid):
+        return jsonify({"error": "That picture link is not valid."}), 404
     if _too_fast(60):
         return jsonify({"error": "Too many requests too fast. Wait a few seconds and try again."}), 429
     try:
@@ -213,13 +381,13 @@ def image_info(pid):
 
 # ───────────────────────── pictures (served from this server) ─────────────────────────
 def _disk_path(pid, size):
-    return os.path.join(CACHE_DIR, "%d_%s" % (pid, size))
+    return os.path.join(CACHE_DIR, "%s_%s" % (pid, size))
 
 
 def _evict():
     try:
         files = [os.path.join(CACHE_DIR, f) for f in os.listdir(CACHE_DIR)]
-        if len(files) > 400:
+        if len(files) > 700:
             files.sort(key=lambda p: os.path.getmtime(p))
             for p in files[:100]:
                 os.remove(p)
@@ -239,6 +407,8 @@ def _load_picture(pid, size):
                 return fh.read(), mime, ext
     except (OSError, ValueError):
         pass
+    if str(pid).startswith("ov_"):
+        return _load_ov_picture(pid, size, path, meta_path)
     hit = get_info(pid)
     url = hit.get(SIZES[size]) or hit.get("webformatURL")
     host = (urlparse(url or "").hostname or "").lower()
@@ -258,6 +428,10 @@ def _load_picture(pid, size):
                 raise ApiError("That picture is too large to load here.", 502)
     except requests.RequestException:
         raise ApiError("Could not download the picture. Try again in a moment.", 502)
+    return _store_picture(path, meta_path, data, mime)
+
+
+def _store_picture(path, meta_path, data, mime):
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(mime, "jpg")
     try:
         tmp = path + ".tmp"
@@ -272,9 +446,43 @@ def _load_picture(pid, size):
     return data, mime, ext
 
 
-@app.route("/img/<int:pid>/<size>")
+def _ov_download(uuid, full):
+    """Picture bytes from Openverse's own thumbnail service (the host is fixed, so nothing else can be fetched)."""
+    headers = _ov_headers()
+    url = OV_API + "images/%s/thumb/" % uuid
+    r = requests.get(url, params={"full_size": "true"} if full else None, headers=headers, timeout=20, stream=True)
+    if r.status_code == 429:
+        raise ApiError("Openverse is busy and asked us to slow down. Wait a minute and try again.", 429)
+    if not r.ok:
+        raise ApiError("That picture could not be loaded (error %d)." % r.status_code, 502)
+    mime = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if not mime.startswith("image/"):
+        raise ApiError("That picture could not be loaded.", 502)
+    data = b""
+    for chunk in r.iter_content(65536):
+        data += chunk
+        if len(data) > MAX_IMAGE_BYTES:
+            raise ApiError("That picture is too large to load here.", 502)
+    return data, mime
+
+
+def _load_ov_picture(pid, size, path, meta_path):
+    uuid = str(pid)[3:]
+    try:
+        data, mime = _ov_download(uuid, size == "large")
+    except (ApiError, requests.RequestException) as e:
+        if size != "large":
+            raise e if isinstance(e, ApiError) else ApiError("Could not download the picture. Try again in a moment.", 502)
+        try:                        # the full-size copy is not always available: use the standard one
+            data, mime = _ov_download(uuid, False)
+        except requests.RequestException:
+            raise ApiError("Could not download the picture. Try again in a moment.", 502)
+    return _store_picture(path, meta_path, data, mime)
+
+
+@app.route("/img/<pid>/<size>")
 def picture(pid, size):
-    if size not in SIZES:
+    if size not in SIZES or not _valid_pid(pid):
         return ("Not found", 404)
     if _too_fast(150):
         return ("Too many requests. Wait a few seconds.", 429)
@@ -283,10 +491,12 @@ def picture(pid, size):
         resp = Response(data, mimetype=mime)
         if request.args.get("dl"):
             try:
-                tags = get_info(pid).get("tags", "")
+                h = get_info(pid)
+                tags = (h.get("title") or "") if h.get("_src") == "openverse" else h.get("tags", "")
             except ApiError:
                 tags = ""
-            name = "%s-%d-pixabay.%s" % (_slug(tags.split(",")[0]), pid, ext)
+            name = "%s-%s-%s.%s" % (_slug(tags.split(",")[0]), pid[-8:] if pid.startswith("ov_") else pid,
+                                    "openverse" if pid.startswith("ov_") else "pixabay", ext)
             resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % name
         resp.headers["Cache-Control"] = "public, max-age=86400"
         return resp

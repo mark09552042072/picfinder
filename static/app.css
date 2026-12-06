@@ -94,3 +94,6 @@ h2{font-size:1.15rem;margin:1.2em 0 .5em}
  .editor{display:grid;grid-template-columns:1.5fr 1fr;gap:20px;align-items:start}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.seg .segb{flex:1;text-align:center;padding:10px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);color:var(--text);font-weight:600;text-decoration:none}
+.seg .segb.on{background:var(--accent);color:#fff;border-color:var(--accent)}
