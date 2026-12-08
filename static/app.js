@@ -343,7 +343,9 @@ async function account(parts, q, id) {
     return;
   }
   const signup = q.get('mode') === 'signup';
-  app.innerHTML = '<h1>' + (signup ? 'Create an account' : 'Sign in') + '</h1><div class="seg" style="max-width:440px"><a class="segb' + (signup ? '' : ' on') + '" href="#/account">Sign in</a><a class="segb' + (signup ? ' on' : '') + '" href="#/account?mode=signup">Create account</a></div>'
+  app.innerHTML = '<h1>' + (signup ? 'Create an account' : 'Sign in') + '</h1>'
+    + (signup ? '<div class="acct" id="howto"><div class="ok"><b>How it works</b><ol style="margin:.4em 0 0;padding-left:20px"><li>Create your account here.</li><li>Open your email and tap <b>Confirm email address</b>.</li><li>Come back to ' + esc(SITE) + ' and tap <b>Sign in</b>.</li></ol><p class="muted" style="margin:.5em 0 0;font-size:.85rem">After you tap the confirm link, it may open a page that does not work. That is okay: your account is confirmed. Just come back and sign in.</p></div></div>' : '')
+    + '<div class="seg" style="max-width:440px"><a class="segb' + (signup ? '' : ' on') + '" href="#/account">Sign in</a><a class="segb' + (signup ? ' on' : '') + '" href="#/account?mode=signup">Create account</a></div>'
     + '<form class="acct" id="af" novalidate><label>Email<input type="email" name="email" autocomplete="email" required maxlength="254"></label>'
     + '<label>Password' + (signup ? ' (8 or more characters)' : '') + '<input type="password" name="password" autocomplete="' + (signup ? 'new-password' : 'current-password') + '" required minlength="8" maxlength="72"></label>'
     + '<div id="am"></div><button class="btn primary" type="submit">' + (signup ? 'Create account' : 'Sign in') + '</button>'
@@ -355,9 +357,9 @@ async function account(parts, q, id) {
     msg.innerHTML = ''; btn.disabled = true;
     try {
       const d = await api('/api/auth/' + (signup ? 'signup' : 'login'), { method: 'POST', body: { email: f.email.value, password: f.password.value } });
-      if (d.confirm) { msg.innerHTML = '<div class="ok">Almost done! We sent a message to your email. Open it to confirm, then come back and sign in.</div>'; btn.disabled = false; return; }
+      if (d.confirm) { const hw = $('#howto'); if (hw) hw.remove(); f.innerHTML = '<div class="ok"><b>Account created. One more step!</b><ol style="margin:.4em 0 0;padding-left:20px"><li>Open the email we just sent you (check spam too).</li><li>Tap <b>Confirm email address</b>.</li><li>Come back here and sign in.</li></ol><p class="muted" style="margin:.5em 0 0;font-size:.85rem">After you tap the link, it may open a page that does not work. Ignore it: your account is confirmed.</p></div><a class="btn primary" href="#/account">Go to Sign in</a>'; return; }
       ME = { accounts: true, user: d.user }; toast('Signed in');
-      location.hash = store.get().some(c => c.items && c.items.length) ? '#/account' : '#/collections';
+      location.hash = store.get().some(c => c.items && c.items.length) ? '#/account' : '#/';
     } catch (er) { msg.innerHTML = '<div class="error">' + esc(er.message) + '</div>'; btn.disabled = false; }
   });
 }

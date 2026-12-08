@@ -151,3 +151,4 @@ h2{font-size:1.15rem;margin:1.2em 0 .5em}
 .banner .rotbtn{background:rgba(255,255,255,.7);border-color:rgba(11,95,110,.3);color:#0b5f6e}
 .hero2{text-align:center;padding-top:6px}
 @media (min-width:760px){.banner{grid-template-columns:1.15fr .85fr;text-align:left;padding:36px 44px 30px;gap:30px}.bn-sub{margin:0}.banner .rot{width:min(330px,100%)}.lens{width:110px;height:110px;right:-20px}}
+.notice{background:var(--accent-soft);border:1.5px solid var(--accent);border-radius:var(--r);padding:12px 16px;margin:10px 0;text-align:center}

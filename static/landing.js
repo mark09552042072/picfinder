@@ -3,6 +3,14 @@
 const $ = s => document.querySelector(s);
 const big = n => n >= 1e9 ? (n / 1e9).toFixed(1).replace(/\.0$/, '') + ' billion' : n >= 1e6 ? Math.floor(n / 1e5) / 10 + ' million' : n.toLocaleString();
 const mil = n => n >= 1e6 ? (Math.floor(n / 1e5) / 10) + ' million' : n.toLocaleString();
+// arriving from the confirmation email: say what to do next, and clear any codes from the address bar
+(() => {
+  const raw = (location.hash + '&' + location.search).toLowerCase();
+  const n = $('#notice');
+  if (/error=|error_code=|error_description=/.test(raw)) { n.textContent = 'That confirmation link has expired or was already used. Try signing in. If it says to confirm your email, create the account again.'; n.hidden = false; }
+  else if (/type=signup|type=email|access_token=|code=/.test(raw)) { n.innerHTML = '<b>Email confirmed.</b> Your account is ready. Tap <b>Sign in</b> below to continue.'; n.hidden = false; }
+  if (!n.hidden) { try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ } }
+})();
 fetch('/api/stats').then(r => r.ok ? r.json() : Promise.reject()).then(d => {
   $('#big').textContent = (d.openverse ? 'Over ' : 'Over ') + big(d.total);
   $('#split').textContent = 'Pixabay ' + mil(d.pixabay) + '+' + (d.openverse ? ' · Openverse ' + mil(d.openverse) + '+' : '');
