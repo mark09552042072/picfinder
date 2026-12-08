@@ -3,17 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
 <title>{{ site_name }} - free pictures for your school work</title>
-<meta name="description" content="Search free pictures for school projects. Every picture shows its photographer and license, and you can copy the credit in one tap.">
-<meta name="theme-color" content="#0d9488">
+<meta name="description" content="Search free pictures for school projects. Every picture shows its creator and license, and you can copy the credit in one tap.">
+<meta name="theme-color" content="#ffffff">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/poppins-Bold.woff" as="font" type="font/woff" crossorigin>
 <link rel="stylesheet" href="/static/app.css?v={{ v }}">
 </head>
 <body data-site="{{ site_name }}">
 <a class="skip" href="#app">Skip to content</a>
 <header class="top">
   <a class="logo" href="#/" aria-label="{{ site_name }} home">
-    <svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#0d9488"/><rect x="8" y="9" width="24" height="22" rx="3" fill="none" stroke="#fff" stroke-width="2.4"/><circle cx="16" cy="16" r="2.6" fill="#fff"/><path d="M9 29l8-8 5 5 4-4 6 6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg>
+    <svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34d9c3"/><stop offset="1" stop-color="#0f9d90"/></linearGradient></defs><rect width="40" height="40" rx="10" fill="url(#lg)"/><rect x="8" y="9" width="24" height="22" rx="3.5" fill="none" stroke="#fff" stroke-width="2.4"/><circle cx="16" cy="16.5" r="2.6" fill="#fff"/><path d="M9 29l8-8 5 5 4-4 6 6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg>
     <span>{{ site_name }}</span>
   </a>
   <nav class="topnav" aria-label="Main">
@@ -22,17 +24,19 @@
     <a href="#/collections" data-nav="collections">Collections</a>
     <a href="#/account" data-nav="account">Account</a>
     <a href="#/about" data-nav="about">About</a>
-  </nav>
+    </nav>
+  <button type="button" class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <nav class="menu" id="menu" aria-label="Menu" hidden><a href="#/" data-nav="home">Home</a><a href="#/search" data-nav="search">Search</a><a href="#/collections" data-nav="collections">Collections</a><a href="#/account" data-nav="account">Account</a><a href="#/about" data-nav="about">About</a><a href="/">Start page</a></nav>
 </header>
 <main id="app" tabindex="-1"><p class="loading">Loading...</p></main>
 <footer class="foot">Pictures from <a href="https://pixabay.com" target="_blank" rel="noopener">Pixabay</a> and <a href="https://openverse.org" target="_blank" rel="noopener">Openverse</a>. Accounts optional, no tracking. A school project. <a href="/">Start page</a></footer>
 <nav class="bottom" aria-label="Main">
   <a href="#/" data-nav="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>Home</a>
   <a href="#/search" data-nav="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>Search</a>
-  <a href="#/collections" data-nav="collections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Collections</a>
+  <a href="#/collections" data-nav="collections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>Collections</a>
   <a href="#/account" data-nav="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</a>
   <a href="#/about" data-nav="about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>About</a>
-</nav>
+  </nav>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript><p style="padding:16px">{{ site_name }} needs JavaScript to search pictures.</p></noscript>
 <script src="/static/app.js?v={{ v }}"></script>

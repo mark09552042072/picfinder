@@ -21,7 +21,7 @@ fetch('/api/me').then(r => r.json()).then(m => {
   if (m.accounts && !m.user) { $('#go-login').hidden = false; $('#go-signup').hidden = false; }
   if (!m.accounts) $('#acc-panel').hidden = true;
   if (m.user) {
-    $('#go-guest').textContent = 'Open PicFinder'; $('#go-guest').classList.add('primary');
+    $('#go-guest').textContent = 'Open PicFinder'; $('#go-guest').classList.remove('line'); $('#go-guest').classList.add('primary');
     const w = $('#who'); w.hidden = false; w.textContent = 'Signed in as ' + m.user.email;
   }
 }).catch(() => {});
