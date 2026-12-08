@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ site_name }} - free pictures for your school work</title>
+<meta name="description" content="Search millions of free pictures from two sources. Credit and edit in one tap. Sign in to save collections, or just use it as a guest.">
+<meta name="theme-color" content="#0d9488">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css?v={{ v }}">
+</head>
+<body class="landing" data-site="{{ site_name }}">
+<header class="top">
+  <a class="logo" href="/" aria-label="{{ site_name }} start page">
+    <svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#0d9488"/><rect x="8" y="9" width="24" height="22" rx="3" fill="none" stroke="#fff" stroke-width="2.4"/><circle cx="16" cy="16" r="2.6" fill="#fff"/><path d="M9 29l8-8 5 5 4-4 6 6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg>
+    <span>{{ site_name }}</span>
+  </a>
+  <a class="btn" href="/app#/search" style="padding:8px 14px">Search</a>
+</header>
+<main class="lp">
+  <section class="hero">
+    <h1>Find free pictures<br>for your school work</h1>
+    <p>Two big picture libraries in one search. Every picture shows who made it, its license, and how to credit it.</p>
+    <div class="count" id="count" aria-live="polite"><b id="big">...</b><span id="bigl">free images and media to search</span><small id="split"></small></div>
+    <div class="cta" id="cta">
+      <a class="btn primary" id="go-login" href="/app#/account" hidden>Sign in</a>
+      <a class="btn" id="go-signup" href="/app#/account?mode=signup" hidden>Create an account</a>
+      <a class="btn" id="go-guest" href="/app#/">Continue as guest</a>
+    </div>
+    <p class="muted" id="who" hidden></p>
+  </section>
+
+  <section class="cols" aria-label="Guest or account">
+    <div class="panel2">
+      <h2>As a guest</h2>
+      <ul><li>Search, download, copy credits and edit pictures</li><li>Make collections, kept in this browser only</li><li>No email needed</li></ul>
+    </div>
+    <div class="panel2 acc" id="acc-panel">
+      <h2>With an account</h2>
+      <ul><li>Everything a guest can do</li><li>Collections saved to your account, on any phone or computer</li><li>Only you can see your collections</li></ul>
+    </div>
+  </section>
+
+  <section class="feat" aria-label="What you can do">
+    <div><b>Two sources</b><p>Pixabay photos and illustrations, plus Creative Commons pictures from museums, Wikimedia and more.</p></div>
+    <div><b>Credit in one tap</b><p>Copy a ready credit line or an APA-style reference. License rules are explained on each picture.</p></div>
+    <div><b>Edit in your browser</b><p>Crop, add text, change colours and resize. Nothing is uploaded.</p></div>
+  </section>
+  <p class="muted small" id="note" hidden></p>
+</main>
+<footer class="foot">Pictures from <a href="https://pixabay.com" target="_blank" rel="noopener">Pixabay</a> and <a href="https://openverse.org" target="_blank" rel="noopener">Openverse</a>. A school project, not run by either. <a href="/app#/about">About</a></footer>
+<script src="/static/landing.js?v={{ v }}"></script>
+</body>
+</html>

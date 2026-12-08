@@ -29,14 +29,21 @@ async function copyText(text, okMsg) {
   try { document.execCommand('copy'); toast(okMsg || 'Copied'); } catch (e) { toast('Could not copy. Select the text and copy it by hand.'); }
   ta.remove();
 }
-async function api(url) {
+async function api(url, opts) {
+  const o = { headers: { Accept: 'application/json' } };
+  if (opts && opts.method) {
+    o.method = opts.method; o.headers['X-PF'] = '1';
+    if (opts.body !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(opts.body); }
+  }
   let r;
-  try { r = await fetch(url, { headers: { Accept: 'application/json' } }); }
+  try { r = await fetch(url, o); }
   catch (e) { throw new Error(navigator.onLine === false ? 'You are offline. Check your internet and try again.' : 'Could not reach ' + SITE + '. Try again in a moment.'); }
   let d = {}; try { d = await r.json(); } catch (e) { /* not json */ }
-  if (!r.ok) throw new Error(d.error || (r.status === 429 ? 'Too many requests. Wait a minute and try again.' : 'Something went wrong (error ' + r.status + ').'));
+  if (!r.ok) { const er = new Error(d.error || (r.status === 429 ? 'Too many requests. Wait a minute and try again.' : 'Something went wrong (error ' + r.status + ').')); er.status = r.status; throw er; }
   return d;
 }
+let ME = { accounts: false, user: null };
+const bigNum = n => n >= 1e9 ? (n / 1e9).toFixed(1).replace(/\.0$/, '') + ' billion' : n >= 1e6 ? (Math.floor(n / 1e5) / 10) + ' million' : n.toLocaleString();
 const isOV = p => p && p.src === 'openverse';
 const PID = /^(\d{1,12}|ov_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const titleOf = p => { if (p.title) return p.title; const t = (p.tags || '').split(',')[0].trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : 'Picture'; };
@@ -67,7 +74,7 @@ function route() {
   window.scrollTo(0, 0);
   const name = parts[0] || 'home';
   setNav(name === 'image' || name === 'edit' ? 'search' : name === 'collection' ? 'collections' : name);
-  const views = { home, search, image: viewImage, collections, collection: viewCollection, edit: viewEdit, about };
+  const views = { home, search, image: viewImage, collections, collection: viewCollection, edit: viewEdit, account, about };
   (views[name] || home)(parts, q, id).catch(e => { if (id === renderId) app.innerHTML = '<div class="error">' + esc(e.message) + '</div>'; });
   document.title = SITE + ' - free pictures for your school work';
 }
@@ -103,10 +110,15 @@ function wireDownloads(root) {
 
 // ── home ──
 async function home(parts, q, id) {
-  app.innerHTML = '<section class="hero"><h1>Find free pictures<br>for your school work</h1><p>Every picture shows who made it and how to credit them.</p>' + searchForm('') + '</section>'
+  app.innerHTML = '<section class="hero"><h1>Find free pictures<br>for your school work</h1><p>Every picture shows who made it and how to credit them.</p>' + searchForm('') + '<div class="stats" id="stats" hidden></div></section>'
     + '<div class="chips">' + CHIPS.map(c => '<a class="chip" href="#/search?category=' + c[0] + '">' + c[1] + '</a>').join('') + '</div>'
     + '<div class="row"><h2>Popular today</h2><a href="#/search">See all &rarr;</a></div><div id="pop" class="grid"></div>';
   wireSearch();
+  api('/api/stats').then(d => {
+    const el = $('#stats'); if (!el || id !== renderId) return;
+    el.hidden = false;
+    el.innerHTML = '<b>Over ' + bigNum(d.total) + '</b> free images and media to search<small>Pixabay ' + bigNum(d.pixabay) + '+' + (d.openverse ? ' &middot; Openverse ' + bigNum(d.openverse) + '+' : '') + ' &middot; approximate (Pixabay\'s number also counts videos and music)</small>';
+  }).catch(() => {});
   try {
     const d = await api('/api/search');
     if (id !== renderId) return;
@@ -215,62 +227,138 @@ function sheet(html) {
   document.addEventListener('keydown', function esc1(e) { if (e.key === 'Escape') { o.remove(); document.removeEventListener('keydown', esc1); } });
   document.body.appendChild(o); return o;
 }
-function saveSheet(p) {
-  const draw = () => {
-    const cols = store.get();
-    const o = $('.overlay') || sheet('');
+// Signed-in people keep collections in their account; guests keep them in this browser.
+const guestCols = () => store.get().map(c => ({ id: c.name, name: c.name, items: c.items || [] }));
+const sameId = (a, b) => String(a) === String(b);
+const C = {
+  async list() {
+    if (ME.user) {
+      try { return (await api('/api/collections')).collections; }
+      catch (e) { if (e.status === 401) { ME.user = null; toast('Your session ended. Please sign in again.'); return guestCols(); } throw e; }
+    }
+    return guestCols();
+  },
+  async create(name) {
+    if (ME.user) return (await api('/api/collections', { method: 'POST', body: { name } })).collection;
+    const all = store.get();
+    if (all.length >= 20) throw new Error('You can have up to 20 collections.');
+    if (all.some(c => c.name.toLowerCase() === name.toLowerCase())) throw new Error('You already have a collection with that name.');
+    all.push({ name, items: [] }); if (!store.set(all)) throw new Error('Could not save in this browser.');
+    return { id: name, name, items: [] };
+  },
+  async remove(id) {
+    if (ME.user) { await api('/api/collections/' + encodeURIComponent(id), { method: 'DELETE' }); return; }
+    store.set(store.get().filter(c => c.name !== id));
+  },
+  async add(id, p) {
+    if (ME.user) { await api('/api/collections/' + encodeURIComponent(id) + '/items', { method: 'POST', body: { pic_id: String(p.id), tags: (p.tags || p.title || '').slice(0, 300) } }); return; }
+    const all = store.get(), c = all.find(x => x.name === id);
+    if (!c) throw new Error('That collection was not found.');
+    if (c.items.some(x => sameId(x.id, p.id))) return;
+    if (c.items.length >= 30) throw new Error('A collection holds up to 30 pictures.');
+    c.items.push({ id: p.id, tags: p.tags || p.title || '' }); store.set(all);
+  },
+  async drop(id, pid) {
+    if (ME.user) { await api('/api/collections/' + encodeURIComponent(id) + '/items/' + encodeURIComponent(pid), { method: 'DELETE' }); return; }
+    const all = store.get(), c = all.find(x => x.name === id); if (c) { c.items = c.items.filter(x => !sameId(x.id, pid)); store.set(all); }
+  }
+};
+const where = () => ME.user ? 'Saved to your account (' + esc(ME.user.email) + ').' : ME.accounts ? 'You are a guest, so collections stay in this browser. <a href="#/account" data-close>Sign in</a> to keep them on any device.' : 'Collections are kept in this browser only.';
+async function saveSheet(p) {
+  const o = sheet('<p class="muted">Loading...</p>');
+  const draw = async () => {
+    let cols;
+    try { cols = await C.list(); } catch (e) { o.remove(); toast(e.message); return; }
     $('.sheet', o).innerHTML = '<h3>Save to collection</h3>'
-      + (cols.length ? cols.map((c, i) => '<label class="pick"><input type="checkbox" data-i="' + i + '"' + (c.items.some(x => x.id === p.id) ? ' checked' : '') + '> ' + esc(c.name) + ' <span class="muted">(' + c.items.length + ')</span></label>').join('') : '<p class="muted">You have no collections yet.</p>')
+      + (cols.length ? cols.map(c => '<label class="pick"><input type="checkbox" data-id="' + esc(c.id) + '"' + (c.items.some(x => sameId(x.id, p.id)) ? ' checked' : '') + '> ' + esc(c.name) + ' <span class="muted">(' + c.items.length + ')</span></label>').join('') : '<p class="muted">You have no collections yet.</p>')
       + '<p style="margin:14px 0 6px"><b>New collection</b></p><input type="text" id="nn" maxlength="30" placeholder="e.g. Science project"><div class="stack" style="margin-top:10px"><button class="btn primary" id="mk">' + ic('plus') + ' Create and save here</button><button class="btn" id="dn">Done</button></div>'
-      + '<p class="muted" style="font-size:.8rem">Collections are kept in this browser only.</p>';
-    $('.sheet', o).querySelectorAll('[data-i]').forEach(cb => cb.addEventListener('change', () => {
-      const all = store.get(), c = all[+cb.dataset.i];
-      if (cb.checked) { if (c.items.length >= 30) { cb.checked = false; toast('A collection holds up to 30 pictures.'); return; } c.items.push({ id: p.id, tags: p.tags }); }
-      else c.items = c.items.filter(x => x.id !== p.id);
-      store.set(all); draw();
+      + '<p class="muted" style="font-size:.8rem">' + where() + '</p>';
+    $('.sheet', o).querySelectorAll('[data-id]').forEach(cb => cb.addEventListener('change', async () => {
+      cb.disabled = true;
+      try { if (cb.checked) await C.add(cb.dataset.id, p); else await C.drop(cb.dataset.id, p.id); } catch (e) { toast(e.message); }
+      draw();
     }));
-    $('#mk', o).addEventListener('click', () => {
+    $('#mk', o).addEventListener('click', async () => {
       const n = cleanName($('#nn', o).value); if (!n) { toast('Type a name first.'); return; }
-      const all = store.get();
-      if (all.length >= 20) { toast('You can have up to 20 collections.'); return; }
-      if (all.some(c => c.name.toLowerCase() === n.toLowerCase())) { toast('You already have a collection with that name.'); return; }
-      all.push({ name: n, items: [{ id: p.id, tags: p.tags }] }); if (store.set(all)) { toast('Saved to ' + n); draw(); }
+      try { const c = await C.create(n); await C.add(c.id, p); toast('Saved to ' + n); } catch (e) { toast(e.message); }
+      draw();
     });
     $('#dn', o).addEventListener('click', () => o.remove());
+    o.querySelectorAll('[data-close]').forEach(a => a.addEventListener('click', () => o.remove()));
   };
   draw();
 }
-async function collections() {
-  const cols = store.get();
+async function collections(parts, q, id) {
+  app.innerHTML = '<p class="loading">Loading...</p>';
+  const cols = await C.list();
+  if (id !== renderId) return;
   app.innerHTML = '<h1>My Collections</h1><button class="btn primary block" id="nc" style="max-width:420px">' + ic('plus') + ' New collection</button>'
-    + (cols.length ? '<div class="folders">' + cols.map(c => '<a class="folder" href="#/collection/' + encodeURIComponent(c.name) + '">' + FOLDER + '<b>' + esc(c.name) + '</b><small>' + c.items.length + ' picture' + (c.items.length === 1 ? '' : 's') + '</small></a>').join('') + '</div>'
+    + (cols.length ? '<div class="folders">' + cols.map(c => '<a class="folder" href="#/collection/' + encodeURIComponent(c.id) + '">' + FOLDER + '<b>' + esc(c.name) + '</b><small>' + c.items.length + ' picture' + (c.items.length === 1 ? '' : 's') + '</small></a>').join('') + '</div>'
       : '<div class="state"><div class="big">&#128193;</div><p>No collections yet. Open a picture and tap "Save to collection".</p></div>')
-    + '<p class="muted" style="font-size:.85rem">Collections stay in this browser on this device. Clearing your browser data deletes them.</p>';
+    + '<p class="muted" style="font-size:.85rem">' + (ME.user ? where() : (ME.accounts ? 'You are a guest: collections stay in this browser on this device, and clearing browser data deletes them. <a href="#/account">Sign in</a> to keep them safe.' : 'Collections stay in this browser on this device. Clearing your browser data deletes them.')) + '</p>';
   $('#nc').addEventListener('click', () => {
     const o = sheet('<h3>New collection</h3><input type="text" id="nn" maxlength="30" placeholder="e.g. Poster ideas"><div class="stack" style="margin-top:10px"><button class="btn primary" id="mk">Create</button></div>');
     $('#nn', o).focus();
-    $('#mk', o).addEventListener('click', () => {
+    $('#mk', o).addEventListener('click', async () => {
       const n = cleanName($('#nn', o).value); if (!n) return toast('Type a name first.');
-      const all = store.get();
-      if (all.length >= 20) return toast('You can have up to 20 collections.');
-      if (all.some(c => c.name.toLowerCase() === n.toLowerCase())) return toast('You already have a collection with that name.');
-      all.push({ name: n, items: [] }); if (store.set(all)) { o.remove(); collections(); }
+      try { await C.create(n); o.remove(); collections([], null, renderId); } catch (e) { toast(e.message); }
     });
   });
 }
-async function viewCollection(parts) {
-  const name = parts[1] || '', all = store.get(), c = all.find(x => x.name === name);
+async function viewCollection(parts, q, id) {
+  const cid = parts[1] || '';
+  const all = await C.list(), c = all.find(x => sameId(x.id, cid));
+  if (id !== renderId) return;
   if (!c) { app.innerHTML = '<div class="state"><p>That collection was not found.</p><a class="btn" href="#/collections">Back to collections</a></div>'; return; }
   app.innerHTML = '<p><a href="#/collections">&larr; Collections</a></p><div class="row"><h1>' + esc(c.name) + '</h1><button class="btn" id="del">' + ic('trash') + ' Delete</button></div>'
-    + (c.items.length ? '<div class="grid">' + c.items.map(it => '<div class="card"><a href="#/image/' + it.id + '"><img src="/img/' + it.id + '/small" alt="' + esc(it.tags) + '" loading="lazy"></a><button class="rm" data-rm="' + it.id + '" aria-label="Remove from collection">' + ic('x') + '</button></div>').join('') + '</div>'
+    + (c.items.length ? '<div class="grid">' + c.items.map(it => '<div class="card"><a href="#/image/' + esc(it.id) + '"><img src="/img/' + esc(it.id) + '/small" alt="' + esc(it.tags) + '" loading="lazy"></a><button class="rm" data-rm="' + esc(it.id) + '" aria-label="Remove from collection">' + ic('x') + '</button></div>').join('') + '</div>'
       : '<div class="state"><p>This collection is empty. Open a picture and tap "Save to collection".</p></div>');
-  document.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => {
-    const a = store.get(), cc = a.find(x => x.name === name); cc.items = cc.items.filter(x => String(x.id) !== b.dataset.rm); store.set(a); viewCollection(parts);
+  document.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', async () => {
+    try { await C.drop(c.id, b.dataset.rm); } catch (e) { toast(e.message); }
+    viewCollection(parts, q, renderId);
   }));
   $('#del').addEventListener('click', () => {
-    const o = sheet('<h3>Delete "' + esc(c.name) + '"?</h3><p class="muted">The pictures are not deleted from Pixabay, only this list.</p><div class="stack"><button class="btn primary" id="y">Delete</button><button class="btn" id="n">Cancel</button></div>');
+    const o = sheet('<h3>Delete "' + esc(c.name) + '"?</h3><p class="muted">The pictures themselves are not deleted, only this list.</p><div class="stack"><button class="btn primary" id="y">Delete</button><button class="btn" id="n">Cancel</button></div>');
     $('#n', o).addEventListener('click', () => o.remove());
-    $('#y', o).addEventListener('click', () => { store.set(store.get().filter(x => x.name !== name)); o.remove(); location.hash = '#/collections'; });
+    $('#y', o).addEventListener('click', async () => { try { await C.remove(c.id); o.remove(); location.hash = '#/collections'; } catch (e) { toast(e.message); } });
+  });
+}
+
+// ── account ──
+async function account(parts, q, id) {
+  if (!ME.accounts) { app.innerHTML = '<div class="state"><div class="big">&#128100;</div><h2>Accounts are not turned on yet</h2><p>You can use ' + esc(SITE) + ' as a guest. Everything works, and collections stay in this browser.</p><a class="btn" href="#/">Back home</a></div>'; return; }
+  if (ME.user) {
+    const local = store.get().filter(c => c.items && c.items.length);
+    app.innerHTML = '<h1>My account</h1><div class="acct"><p>Signed in as <b>' + esc(ME.user.email) + '</b></p>'
+      + (local.length ? '<div class="ok"><b>Add your guest collections?</b><p style="margin:.4em 0">This device has ' + local.length + ' guest collection' + (local.length === 1 ? '' : 's') + '. Add ' + (local.length === 1 ? 'it' : 'them') + ' to your account so you can open ' + (local.length === 1 ? 'it' : 'them') + ' anywhere.</p><button class="btn primary" id="imp">Add to my account</button></div>' : '')
+      + '<a class="btn primary" href="#/collections">My collections</a><a class="btn" href="#/search">Search pictures</a><button class="btn" id="out">Sign out</button></div>';
+    const imp = $('#imp'); if (imp) imp.addEventListener('click', async () => {
+      imp.disabled = true;
+      try {
+        const d = await api('/api/collections/import', { method: 'POST', body: { collections: store.get().map(c => ({ name: c.name, items: (c.items || []).map(i => ({ pic_id: String(i.id), tags: i.tags || '' })) })) } });
+        store.set([]); toast(d.added + ' collection' + (d.added === 1 ? '' : 's') + ' added' + (d.skipped ? ' (' + d.skipped + ' skipped: same name or limit)' : '')); account(parts, q, renderId);
+      } catch (e) { imp.disabled = false; toast(e.message); }
+    });
+    $('#out').addEventListener('click', async () => { try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch (e) { /* ignore */ } ME = { accounts: true, user: null }; toast('Signed out'); location.hash = '#/'; });
+    return;
+  }
+  const signup = q.get('mode') === 'signup';
+  app.innerHTML = '<h1>' + (signup ? 'Create an account' : 'Sign in') + '</h1><div class="seg" style="max-width:440px"><a class="segb' + (signup ? '' : ' on') + '" href="#/account">Sign in</a><a class="segb' + (signup ? ' on' : '') + '" href="#/account?mode=signup">Create account</a></div>'
+    + '<form class="acct" id="af" novalidate><label>Email<input type="email" name="email" autocomplete="email" required maxlength="254"></label>'
+    + '<label>Password' + (signup ? ' (8 or more characters)' : '') + '<input type="password" name="password" autocomplete="' + (signup ? 'new-password' : 'current-password') + '" required minlength="8" maxlength="72"></label>'
+    + '<div id="am"></div><button class="btn primary" type="submit">' + (signup ? 'Create account' : 'Sign in') + '</button>'
+    + '<p class="muted" style="font-size:.85rem;margin:0">We only keep your email and your saved collections. No tracking.</p>'
+    + '<a class="btn" href="#/">Continue as guest</a></form>';
+  $('#af').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = e.target, btn = f.querySelector('button[type=submit]'), msg = $('#am');
+    msg.innerHTML = ''; btn.disabled = true;
+    try {
+      const d = await api('/api/auth/' + (signup ? 'signup' : 'login'), { method: 'POST', body: { email: f.email.value, password: f.password.value } });
+      if (d.confirm) { msg.innerHTML = '<div class="ok">Almost done! We sent a message to your email. Open it to confirm, then come back and sign in.</div>'; btn.disabled = false; return; }
+      ME = { accounts: true, user: d.user }; toast('Signed in');
+      location.hash = store.get().some(c => c.items && c.items.length) ? '#/account' : '#/collections';
+    } catch (er) { msg.innerHTML = '<div class="error">' + esc(er.message) + '</div>'; btn.disabled = false; }
   });
 }
 
@@ -357,10 +445,11 @@ async function about() {
     + '<p>' + esc(SITE) + ' helps students find free pictures for reports, posters and presentations, and shows how to credit them.</p>'
     + '<h2>Where the pictures come from</h2><p>The <b>Pixabay</b> tab uses <a href="https://pixabay.com" target="_blank" rel="noopener">Pixabay</a> through its free API. The <b>Creative Commons</b> tab uses <a href="https://openverse.org" target="_blank" rel="noopener">Openverse</a>, a free search of openly licensed pictures run by WordPress. Each picture page shows the creator and a link back to the original.</p>'
     + '<h2>Using the pictures</h2><ul><li>Pixabay pictures are free to use under the <a href="https://pixabay.com/service/terms/" target="_blank" rel="noopener">Pixabay Content License</a>.</li><li>Credit is not required, but it is good practice. Use "Copy credit" or the APA-style reference.</li><li>Creative Commons pictures each have their own license. Most need credit, some forbid changes (ND) or commercial use (NC). The picture page tells you.</li><li>Do not sell a picture unchanged, and do not suggest that the photographer supports you.</li><li>Be careful with pictures that show recognisable people or brand logos. The license does not cover everything about them.</li></ul>'
-    + '<h2>Your privacy</h2><p>There are no accounts and no tracking. Your collections stay in your own browser. Editing happens on your device and the edited picture is never uploaded.</p>'
+    + '<h2>Your privacy</h2><p>You can use the site as a guest: no email, and your collections stay in your own browser. If you create an account, we keep only your email and your saved collections, and only you can see them. There is no tracking. Editing happens on your device and the edited picture is never uploaded. This page is a general note, not legal advice.</p>'
     + '<h2>Safe search</h2><p>Pixabay\'s SafeSearch is always on, and Openverse\'s mature-content filter is on. No filter is perfect, so tell a teacher if something wrong shows up.</p>'
     + '<p class="muted">This is a school project. It is not run by or endorsed by Pixabay or Openverse. This page is a general guide and not legal advice.</p></div>';
 }
 
-route();
+const boot = () => api('/api/me').then(m => { ME = m; }).catch(() => {}).then(route);
+boot();
 })();

@@ -21,12 +21,16 @@ from collections import deque
 from urllib.parse import urlparse
 
 import requests
+import accounts
 from flask import Flask, Response, jsonify, render_template, request
 
 app = Flask(__name__)
 app.config["JSON_SORT_KEYS"] = False
+app.secret_key = os.environ.get("SECRET_KEY", "").strip() or None      # signs the login cookie (accounts only)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_NAME="pf_session",
+                  SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "1") != "0", PERMANENT_SESSION_LIFETIME=30 * 24 * 3600)
 SITE_NAME = os.environ.get("SITE_NAME", "PicFinder")
-APP_VERSION = "2"
+APP_VERSION = "3"
 API = "https://pixabay.com/api/"
 OV_API = "https://api.openverse.org/v1/"
 OV_PER_PAGE = 20                    # Openverse allows at most 20 per page without a key
@@ -257,19 +261,61 @@ def _slug(text):
 
 # ───────────────────────── pages ─────────────────────────
 @app.route("/")
+def landing():
+    return render_template("landing.html", site_name=SITE_NAME, v=APP_VERSION)
+
+
+@app.route("/app")
+@app.route("/app/")
 def index():
     return render_template("index.html", site_name=SITE_NAME, v=APP_VERSION)
 
 
 @app.route("/health")
 def health():
-    return jsonify({"ok": True, "search_ready": bool(_key()), "openverse_key": all(_ov_creds())})
+    return jsonify({"ok": True, "search_ready": bool(_key()), "openverse_key": all(_ov_creds()), "accounts": accounts.enabled(),
+                    "session_secret": bool(os.environ.get("SECRET_KEY", "").strip())})
+
+
+# ───────────────────────── how many pictures can be searched ─────────────────────────
+_stats = {"t": 0.0, "v": None}
+
+
+def get_stats():
+    """Openverse's picture count comes live from its API. Pixabay publishes no pictures-only number and has no API for it,
+    so its figure is the total Pixabay states on its own site (it also counts videos and music), set by PIXABAY_ASSET_COUNT."""
+    now = time.time()
+    with _lock:
+        if _stats["v"] and now - _stats["t"] < (6 * 3600 if _stats["v"]["openverse"] else 600):
+            return _stats["v"]
+    try:
+        pb = int(os.environ.get("PIXABAY_ASSET_COUNT") or 6400000)
+    except ValueError:
+        pb = 6400000
+    ov = None
+    try:
+        data = ov_get("images/stats/").json()
+        if isinstance(data, list):
+            ov = sum(int(x.get("media_count") or 0) for x in data if isinstance(x, dict)) or None
+    except (ApiError, ValueError, TypeError):
+        ov = None
+    v = {"total": pb + (ov or 0), "pixabay": pb, "openverse": ov, "approx": True}
+    with _lock:
+        _stats["t"], _stats["v"] = now, v
+    return v
+
+
+@app.route("/api/stats")
+def stats():
+    if _too_fast(150):
+        return jsonify({"error": "Too many requests too fast. Wait a few seconds and try again."}), 429
+    return jsonify(get_stats())
 
 
 # ───────────────────────── search ─────────────────────────
 @app.route("/api/search")
 def search():
-    if _too_fast(60):
+    if _too_fast(150):
         return jsonify({"error": "Too many searches too fast. Wait a few seconds and try again."}), 429
     a = request.args
     q = re.sub(r"\s+", " ", a.get("q", "")).strip()[:100]
@@ -371,7 +417,7 @@ def _valid_pid(pid):
 def image_info(pid):
     if not _valid_pid(pid):
         return jsonify({"error": "That picture link is not valid."}), 404
-    if _too_fast(60):
+    if _too_fast(150):
         return jsonify({"error": "Too many requests too fast. Wait a few seconds and try again."}), 429
     try:
         return jsonify(_norm(get_info(pid)))
@@ -484,7 +530,7 @@ def _load_ov_picture(pid, size, path, meta_path):
 def picture(pid, size):
     if size not in SIZES or not _valid_pid(pid):
         return ("Not found", 404)
-    if _too_fast(150):
+    if _too_fast(800):
         return ("Too many requests. Wait a few seconds.", 429)
     try:
         data, mime, ext = _load_picture(pid, size)
@@ -514,6 +560,9 @@ def headers(resp):
     if request.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+accounts.init(app, _too_fast)
 
 
 if __name__ == "__main__":
