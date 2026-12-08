@@ -17,4 +17,24 @@ fetch('/api/me').then(r => r.json()).then(m => {
     const w = $('#who'); w.hidden = false; w.textContent = 'Signed in as ' + m.user.email;
   }
 }).catch(() => {});
+// picture slideshow: slow crossfade, pause button, stops on touch/hover, off for "reduce motion"
+const imgs = [...document.querySelectorAll('.slides img')], dots = $('#dots'), btn = $('#rotbtn'), box = $('#rot');
+let cur = 0, timer = null, paused = false, hover = false;
+imgs.forEach((_, i) => { const d = document.createElement('i'); if (!i) d.className = 'on'; dots.appendChild(d); });
+function show(n) {
+  cur = (n + imgs.length) % imgs.length;
+  imgs.forEach((im, i) => { im.classList.toggle('on', i === cur); im.setAttribute('aria-hidden', i === cur ? 'false' : 'true'); });
+  [...dots.children].forEach((d, i) => d.classList.toggle('on', i === cur));
+}
+function tick() { if (!paused && !hover && !document.hidden) show(cur + 1); }
+function start() { clearInterval(timer); timer = setInterval(tick, 5500); }
+const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (reduce) { paused = true; btn.textContent = 'Play'; btn.setAttribute('aria-label', 'Play the picture slideshow'); }
+btn.addEventListener('click', () => {
+  paused = !paused; btn.textContent = paused ? 'Play' : 'Pause';
+  btn.setAttribute('aria-label', paused ? 'Play the picture slideshow' : 'Pause the picture slideshow');
+});
+box.addEventListener('mouseenter', () => { hover = true; }); box.addEventListener('mouseleave', () => { hover = false; });
+box.addEventListener('touchstart', () => { hover = true; clearTimeout(box._t); box._t = setTimeout(() => { hover = false; }, 8000); }, { passive: true });
+start();
 })();
