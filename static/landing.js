@@ -27,7 +27,7 @@ function show(n) {
   [...dots.children].forEach((d, i) => d.classList.toggle('on', i === cur));
 }
 function tick() { if (!paused && !hover && !document.hidden) show(cur + 1); }
-function start() { clearInterval(timer); timer = setInterval(tick, 5500); }
+function start() { clearInterval(timer); timer = setInterval(tick, 3000); }
 const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 if (reduce) { paused = true; btn.textContent = 'Play'; btn.setAttribute('aria-label', 'Play the picture slideshow'); }
 btn.addEventListener('click', () => {

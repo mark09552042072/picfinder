@@ -18,27 +18,35 @@
   <a class="btn" href="/app#/search" style="padding:8px 14px">Search</a>
 </header>
 <main class="lp">
-  <section class="hero herogrid">
+  <section class="banner" aria-label="{{ site_name }}">
+    <i class="bn-wave w1" aria-hidden="true"></i><i class="bn-wave w2" aria-hidden="true"></i>
+    <i class="bn-star s1" aria-hidden="true"></i><i class="bn-star s2" aria-hidden="true"></i><i class="bn-star s3" aria-hidden="true"></i>
+    <div class="bn-copy">
+      <h1 class="bn-name">{{ site_name }}</h1>
+      <p class="bn-tag">Find it. Credit it. Use it.</p>
+      <p class="bn-sub">Free pictures for your school work, from two big libraries in one search.</p>
+    </div>
     <div class="rot" id="rot" role="group" aria-roledescription="carousel" aria-label="Examples of pictures you can find">
-      <div class="slides">
-        <img src="/static/banner1.webp?v={{ v }}" width="640" height="640" alt="Illustration of a framed mountain and lake landscape" class="on" fetchpriority="high">
-        <img src="/static/banner2.webp?v={{ v }}" width="640" height="640" alt="Illustration of a microscope, a leaf and a globe" loading="lazy" aria-hidden="true">
-        <img src="/static/banner3.webp?v={{ v }}" width="640" height="640" alt="Illustration of a school desk with books, a pencil and a laptop" loading="lazy" aria-hidden="true">
-        <img src="/static/banner4.webp?v={{ v }}" width="640" height="640" alt="Illustration of a camera and a magnifying glass finding a picture" loading="lazy" aria-hidden="true">
+      <div class="frame">
+        <div class="slides">
+          <img src="/static/banner1.webp?v={{ v }}" width="640" height="640" alt="Illustration of a framed mountain and lake landscape" class="on" fetchpriority="high">
+          <img src="/static/banner2.webp?v={{ v }}" width="640" height="640" alt="Illustration of a microscope, a leaf and a globe" loading="lazy" aria-hidden="true">
+          <img src="/static/banner3.webp?v={{ v }}" width="640" height="640" alt="Illustration of a school desk with books, a pencil and a laptop" loading="lazy" aria-hidden="true">
+          <img src="/static/banner4.webp?v={{ v }}" width="640" height="640" alt="Illustration of a camera and a magnifying glass finding a picture" loading="lazy" aria-hidden="true">
+        </div>
       </div>
+      <svg class="lens" viewBox="0 0 120 120" aria-hidden="true"><circle cx="48" cy="48" r="36" fill="rgba(255,255,255,.12)" stroke="#0b5f6e" stroke-width="9"/><path d="M33 30a24 24 0 0 1 20-8" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".8"/><path d="M76 76l32 32" stroke="#0b5f6e" stroke-width="15" stroke-linecap="round"/></svg>
       <div class="rotbar"><div class="dots" id="dots"></div><button type="button" id="rotbtn" class="rotbtn" aria-label="Pause the picture slideshow">Pause</button></div>
     </div>
-    <div class="copy">
-      <h1>Find free pictures<br>for your school work</h1>
-      <p>Two big picture libraries in one search. Every picture shows who made it, its license, and how to credit it.</p>
-      <div class="count" id="count" aria-live="polite"><b id="big">...</b><span id="bigl">free images and media to search</span><small id="split"></small></div>
-      <div class="cta" id="cta">
-        <a class="btn primary" id="go-login" href="/app#/account" hidden>Sign in</a>
-        <a class="btn" id="go-signup" href="/app#/account?mode=signup" hidden>Create an account</a>
-        <a class="btn" id="go-guest" href="/app#/">Continue as guest</a>
-      </div>
-      <p class="muted" id="who" hidden></p>
+  </section>
+  <section class="hero2">
+    <div class="count" id="count" aria-live="polite"><b id="big">...</b><span id="bigl">free images and media to search</span><small id="split"></small></div>
+    <div class="cta" id="cta">
+      <a class="btn primary" id="go-login" href="/app#/account" hidden>Sign in</a>
+      <a class="btn" id="go-signup" href="/app#/account?mode=signup" hidden>Create an account</a>
+      <a class="btn" id="go-guest" href="/app#/">Continue as guest</a>
     </div>
+    <p class="muted" id="who" hidden></p>
   </section>
 
   <section class="cols" aria-label="Guest or account">
